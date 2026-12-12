@@ -1,9 +1,13 @@
 [package]
 name = "server"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
 
 [dependencies]
 auth_core = { path = "../auth_core" }
 tokio = { workspace = true }
 serde = { workspace = true }
+dotenv = { workspace = true }
+axum = { workspace = true }
+uuid = { workspace = true }
+sqlx = { workspace = true }

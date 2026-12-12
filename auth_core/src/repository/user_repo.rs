@@ -1,25 +1,28 @@
 use crate::model::session::{CreateSession, UserSession};
 use crate::model::users::{CountUser, CreateUser, InfoUser, LoginUser, Logout, Session, User};
+use crate::repository::db::DbClient;
 use crate::util::security::{hash_password, verify_passwrod};
-use anyhow::{Ok, Result, anyhow};
+use async_trait::async_trait;
 use secrecy::SecretString;
-use sqlx::PgPool;
 use sqlx::types::{chrono, uuid};
 use uuid::Uuid;
 
-#[derive(Debug)]
-pub struct UserRepo {
-    db: PgPool,
+#[async_trait]
+pub trait UserRepo {
+    async fn create_user(&self, create: CreateUser) -> Result<UserSession, sqlx::Error>;
+    async fn check_user(&self, email: &String) -> Result<bool, sqlx::Error>;
+    async fn login(&self, login: &LoginUser) -> Result<UserSession, sqlx::Error>;
+    async fn delete_session(&self, logout: &Logout) -> Result<bool, sqlx::Error>;
+    async fn create_session(&self, session: CreateSession) -> Result<UserSession, sqlx::Error>;
+    async fn is_session_active(&self, session_id: &String) -> Result<bool, sqlx::Error>;
+    async fn info_user(&self, id: Uuid) -> Result<InfoUser, sqlx::Error>;
 }
 
-impl UserRepo {
-    pub fn new(db: &PgPool) -> Self {
-        Self { db: db.clone() }
-    }
-
-    pub async fn create_user(&self, create: CreateUser) -> Result<UserSession, anyhow::Error> {
+#[async_trait]
+impl UserRepo for DbClient {
+    async fn create_user(&self, create: CreateUser) -> Result<UserSession, sqlx::Error> {
         let password = SecretString::new(create.password);
-        let password_hash = hash_password(&password).unwrap_or_else(|e| "".to_string()); //.map_err(|e| e.to_string());
+        let password_hash = hash_password(&password).unwrap_or_else(|e| "".to_string());
         let user = sqlx::query_as!(
             User,
             r#"
@@ -35,12 +38,11 @@ impl UserRepo {
         .await?;
         let session = self
             .create_session(CreateSession { user_id: user.id })
-            .await
-            .map_err(|err| anyhow!("Session create failed{}", err));
-        session
+            .await?;
+        Ok(session)
     }
 
-    pub async fn check_user(&self, email: &String) -> Result<bool, anyhow::Error> {
+    async fn check_user(&self, email: &String) -> Result<bool, sqlx::Error> {
         let count_user = sqlx::query_as!(
             CountUser,
             "SELECT COUNT(email) as count FROM users WHERE email LIKE $1",
@@ -52,7 +54,7 @@ impl UserRepo {
         return Ok(count_user.count.unwrap() > 0);
     }
 
-    pub async fn login(&self, login: &LoginUser) -> Result<UserSession, anyhow::Error> {
+    async fn login(&self, login: &LoginUser) -> Result<UserSession, sqlx::Error> {
         let password = SecretString::new(login.password.clone());
         let user = sqlx::query_as!(
             User,
@@ -62,20 +64,18 @@ impl UserRepo {
         .fetch_one(&self.db)
         .await?;
 
-        let is_valid = verify_passwrod(&password, &user.password)
-            .map_err(|err| anyhow!("Password invalid {}", err))?;
+        let is_valid = verify_passwrod(&password, &user.password).unwrap();
         if is_valid == true {
             let session = self
                 .create_session(CreateSession { user_id: user.id })
-                .await
-                .map_err(|err| anyhow!(err));
-            session
+                .await?;
+            Ok(session)
         } else {
-            Err(anyhow!("Wrong password"))
+            Err(sqlx::Error::RowNotFound)
         }
     }
 
-    pub async fn delete_session(&self, logout: &Logout) -> Result<bool, anyhow::Error> {
+    async fn delete_session(&self, logout: &Logout) -> Result<bool, sqlx::Error> {
         let del = sqlx::query!(
             "DELETE FROM user_sessions WHERE session_token = $1",
             &logout.session_id
@@ -86,10 +86,7 @@ impl UserRepo {
         Ok(del > 0)
     }
 
-    pub async fn create_session(
-        &self,
-        session: CreateSession,
-    ) -> Result<UserSession, anyhow::Error> {
+    async fn create_session(&self, session: CreateSession) -> Result<UserSession, sqlx::Error> {
         let token = Uuid::new_v4();
         let refresh_token = Uuid::new_v4();
         let age = chrono::Utc::now().timestamp() + 108000;
@@ -106,7 +103,7 @@ impl UserRepo {
         Ok(session)
     }
 
-    pub async fn is_session_active(&self, session_id: &String) -> Result<bool, anyhow::Error> {
+    async fn is_session_active(&self, session_id: &String) -> Result<bool, sqlx::Error> {
         let session = sqlx::query_as!(
             Session,
             "SELECT timeout FROM user_sessions WHERE session_token = $1",
@@ -118,7 +115,7 @@ impl UserRepo {
         Ok(check_active > 0)
     }
 
-    pub async fn info_user(&self, id: Uuid) -> Result<InfoUser, anyhow::Error> {
+    async fn info_user(&self, id: Uuid) -> Result<InfoUser, sqlx::Error> {
         let user = sqlx::query_as!(
             InfoUser,
             "SELECT id, name, email FROM users WHERE id = $1",

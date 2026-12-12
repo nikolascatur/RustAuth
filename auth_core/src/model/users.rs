@@ -1,4 +1,5 @@
 use serde::{Deserialize, Serialize};
+use sqlx::prelude::FromRow;
 use uuid::Uuid;
 use validator::Validate;
 
@@ -10,7 +11,7 @@ pub struct User {
     pub password: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, FromRow)]
 pub struct InfoUser {
     pub id: Uuid,
     pub name: String,
@@ -55,4 +56,10 @@ pub struct Logout {
 #[derive(Deserialize)]
 pub struct Session {
     pub timeout: i64,
+}
+
+#[derive(Deserialize, Validate)]
+pub struct ValidateUser {
+    #[validate(email(message = "Invalid Email Format"))]
+    pub email: String,
 }
